@@ -17,10 +17,13 @@ and is one file of that model.
 Printables is asked through the GraphQL API its own website uses,
 api.printables.com, which answers this plugin as it is - the website's pages
 turn it away with a bot check. A model's details, its files and a search need
-no sign-in, and nor does downloading a free model's files. A paid model's files
-take the signed-in Printables (Prusa Account) user who bought it: 'pc login'
-picks the token up from the user's browser (see 'Printables.login_spec'), or it
-is given as PRINTABLES_TOKEN or as the repository's 'token' parameter.
+no sign-in. Downloading any file - a free model's too - takes a signed-in
+Printables (Prusa Account) user, and a paid model's the one who bought it: since
+2026-12-08 the API hands a file to nobody without a browser's human check
+(Cloudflare Turnstile, 'turnstile_verification_failed'), which this plugin does
+not try to pass. 'pc login' picks the token up from the user's browser (see
+'Printables.login_spec'), or it is given as PRINTABLES_TOKEN or as the
+repository's 'token' parameter.
 
 PartCAD runs this script once per key (via runpy) with the key in
 ``request["key"]``, and with ``__name__ == "login"`` for 'pc login'; the answer
@@ -93,6 +96,11 @@ _DOWNLOAD = (
 )
 _ME = "query PrintablesMe { me { id handle publicUsername } }"
 
+# What the download mutation says, among its errors, when it wants the human
+# check the website runs in the browser before a download (Cloudflare
+# Turnstile). Seen for every request made as nobody since 2026-12-08.
+_HUMAN_CHECK = "turnstile"
+
 # What the website keeps the user's token in: a Prusa Account access token, a
 # JWT, which the API takes as 'Authorization: Bearer' - and reads from this
 # cookie too, which is what lets the browser's own session be asked 'who am I'.
@@ -146,10 +154,11 @@ class Printables(rm.Site):
     DESC = "Models on Printables, a part per file, by the model's number. Nothing is listed; search instead."
     VERSION = CACHE_VERSION
     LOGIN_INSTRUCTIONS = (
-        "A free model's files need no login at all; only a paid model's do, and only for the account that bought it. "
-        "What is needed then is the 'auth.access_token' cookie of printables.com, from a browser signed in to "
-        "Printables: the browser's developer tools show it, under Application (or Storage) > Cookies. It is short- "
-        "lived."
+        "Every file takes a login - a free model's too, since Printables asks anybody else for a human check in "
+        "the browser - and a paid model's file only for the account that bought it. A model's details and a "
+        "search need none. What is needed is the 'auth.access_token' cookie of printables.com, from a browser "
+        "signed in to Printables: the browser's developer tools show it, under Application (or Storage) > "
+        "Cookies. It is short-lived."
     )
     CREDENTIALS = {"token": "PRINTABLES_TOKEN"}
 
@@ -161,9 +170,11 @@ class Printables(rm.Site):
         return model_id.isdigit()
 
     def usable(self, file):
-        # Whether the user bought a paid model is not something the API tells
-        # anyone but them, so with a token it is taken that they did.
-        return bool(self.token) or not file.extra.get("paid")
+        # Every file takes a signed-in user (see 'download'). Whether the user
+        # bought a paid model is not something the API tells anyone but them,
+        # so with a token it is taken that they did. It orders nothing: what
+        # one file needs, every file of a model needs.
+        return bool(self.token)
 
     # -- the API --
 
@@ -224,7 +235,7 @@ class Printables(rm.Site):
         return self._model(found["print"])
 
     def _link(self, model, file, token):
-        """What the download mutation answers for 'file', asked as the user of 'token', or as nobody."""
+        """What the download mutation answers for 'file', asked as the user of 'token'."""
         what = "a download link for %s of model %s" % (file.name, model.id)
         variables = {"id": file.extra["number"], "printId": model.id, "fileType": file.extra["kind"]}
         try:
@@ -241,26 +252,39 @@ class Printables(rm.Site):
 
     def download(self, model, file):
         what = "%s of model %s" % (file.name, model.id)
-        needs = (
-            "printables: %s is a file of a paid model, which only the Printables user who bought it may "
-            "download: run '%s' as them, or give their token as PRINTABLES_TOKEN or the 'token' parameter "
-            "(see the README)" % (what, LOGIN_COMMAND)
-        )
-        # A free model's files are anybody's and are asked for as nobody: a
-        # token is short-lived, and the API refuses every request that carries
-        # one it no longer takes, even a request that needs none.
-        signed_in = bool(file.extra.get("paid"))
-        if signed_in and not self.token:
+        if file.extra.get("paid"):
+            needs = (
+                "printables: %s is a file of a paid model, which only the Printables user who bought it may "
+                "download: run '%s' as them, or give their token as PRINTABLES_TOKEN or the 'token' parameter "
+                "(see the README)" % (what, LOGIN_COMMAND)
+            )
+        else:
+            needs = (
+                "printables: %s takes a signed-in Printables user: Printables hands a file to nobody else "
+                "without a human check in the browser, which PartCAD does not pass. Run '%s', or give the "
+                "token as PRINTABLES_TOKEN or the 'token' parameter (see the README)" % (what, LOGIN_COMMAND)
+            )
+        # Every file is asked for as the signed-in user, and nothing is asked
+        # without one: as nobody, Printables answers every download with its
+        # human check since 2026-12-08, and asking would count a download of
+        # the model for nothing. The token goes with this request only (see
+        # '_link'): it is short-lived, and the API refuses every request that
+        # carries one it no longer takes, a model's details and a search too.
+        if not self.token:
             raise rm.NeedsCredentials(needs)
-        answer = self._link(model, file, self.token if signed_in else None)
-        if not answer.get("ok") and not signed_in and self.token and "anonymous" in _messages(answer):
-            answer = self._link(model, file, self.token)
+        answer = self._link(model, file, self.token)
         link = (answer.get("output") or {}).get("link")
         if answer.get("ok") and link:
             return self.http.download(link, what)
         said = _messages(answer)
+        if _HUMAN_CHECK in said:
+            raise rm.Refused(
+                "printables: %s was not handed over: Printables asked for a human check in the browser even "
+                "signed in (%s), which PartCAD does not pass. Download it from %s yourself, and use it as a "
+                "file of your own" % (what, said, model.url or model_url(model.id))
+            )
         if "anonymous" in said:
-            raise rm.NeedsCredentials("%s (Printables said: %s)" % (needs, said))
+            raise rm.NeedsCredentials("%s (Printables took the token for nobody's: %s)" % (needs, said))
         raise rm.SiteError("printables: %s was not handed over: %s" % (what, said or "no link came back"))
 
     def search(self, text, limit):

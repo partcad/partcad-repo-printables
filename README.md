@@ -15,13 +15,18 @@ pc inspect "//pub/collection/printables/models:271731"
 **No geometry is vendored.** Every file is fetched from Printables the first
 time a part is built, and kept by PartCAD from then on.
 
+**Every file takes a Printables login**, a free model's too: since 2026-12-08
+Printables hands a file to nobody without a human check in the browser, which
+the plugin does not pass. A model's details and a search still need none. See
+[Credentials](#credentials).
+
 **Nothing here is manufacturable.** The package says `manufacturable: false`,
 and so does the plugin of what it serves: an upload to a model site says
 nothing about whether, or how, it is made to be made.
 
 Requires PartCAD 0.9.20 or newer, the first release with the toolkit the plugin
 is written with (`plugin_models`). 0.9.3 was the first release with `pc login`, which is how
-the plugin is given a paid model's buyer's sign-in. Its repository plugins may
+the plugin is given the user's sign-in. Its repository plugins may
 also search their own catalog (`searchKinds`) and resolve a parametrized name
 themselves (`instanceKinds`); both are described under "Repositories" in
 PartCAD's documentation.
@@ -108,14 +113,25 @@ ten minutes.
 
 ## Credentials
 
-**None are needed for a free model.** A model's details, its files and a search
-are Printables' to give anyone, and so are a free model's files: the plugin asks
-for all of them as nobody.
+**None are needed to find a model.** A model's details, the list of its files
+and a search are Printables' to give anyone: the plugin asks for them as nobody,
+so `pc search parts`, `pc list` and `pc info` of a part's declaration work
+without a login.
 
-**A paid model's files take the Printables user who bought it.** Printables
-signs in with a Prusa Account, and keeps the signed-in user's access token in
-the `auth.access_token` cookie of printables.com. Log in once, and PartCAD keeps
-the token as your own parameter of the plugin:
+**Every file takes a signed-in Printables user, and a paid model's the one who
+bought it.** Until 2026-12-08 a free model's files were anybody's. Since then
+the API answers a download asked for as nobody with
+`turnstile_verification_failed`: it wants the Cloudflare Turnstile check the
+website runs in the browser before a download, which is there to turn away
+automated clients, and which the plugin does not try to pass. So the plugin
+asks for no file without a token, and says so - without asking Printables, which
+would count a download for nothing. Should Printables ask for that check of a
+signed-in user too, the plugin says so, with the model's page to download the
+file from by hand.
+
+Printables signs in with a Prusa Account, and keeps the signed-in user's access
+token in the `auth.access_token` cookie of printables.com. Log in once, and
+PartCAD keeps the token as your own parameter of the plugin:
 
 ```shell
 pc login //pub/collection/printables:printables_repo
@@ -145,18 +161,26 @@ parameters:
 
 **The token is short-lived.** It is a Prusa Account access token, which the
 website renews as it is used and which, by what is known of it, lasts minutes
-rather than days; `pc login` says when the one it saved expires. When a paid
-model's download says Printables did not take the token, run `pc login` again.
+rather than days; `pc login` says when the one it saved expires. When a
+download says Printables did not take the token, run `pc login` again.
 A token Printables no longer takes makes the API refuse every request it is
 sent with, even one that needs none - which is why the plugin sends it with
-nothing but a paid model's download.
+nothing but a download.
 
 The token is sent as `Authorization: Bearer` to `api.printables.com`, with the
-request for a paid model's file's download link and nothing else - never with a
-model's details or a search, and never to `files.printables.com`, where the link
+request for a file's download link and nothing else - never with a model's
+details or a search, and never to `files.printables.com`, where the link
 points. Whether you bought a model is not something the API tells anyone else,
 so with a token a paid model's files are taken to be yours; if they are not,
 Printables says so and the plugin passes it on.
+
+**What was fetched before stays, until you log in.** What the plugin answers is
+the same with a login as without one, and its `CACHE_VERSION` did not move for
+this, so a file PartCAD fetched before 2026-12-08 is still read from its cache,
+with no login and no request. But PartCAD keys what it keeps of this package on
+your overrides of the plugin's parameters, and the token is one: logging in,
+and every new token after that, makes PartCAD ask the plugin again - which then
+takes a token Printables still takes.
 
 **Docker.** PartCAD runs a plugin in its Python sandbox, and the `docker` sandbox
 does not carry PartCAD's environment into its container, so an environment
@@ -172,8 +196,8 @@ Printables part:
 | Parameter | Default | What it is |
 | --- | --- | --- |
 | `formats` | all, in the order above | The formats to take a model in, best first, separated by commas. A format left out is not taken - `stl,3mf` is meshes only - unless a part asks for it by its own `format` or `file`. |
-| `source` | `auto` | Which of a model's files: Printables has no preview meshes of its own - and a free model's files need no login at all - so `auto` and `original` are the same here and `preview` finds nothing. |
-| `token` | empty | The `auth.access_token` cookie of printables.com, signed in. Only a paid model's files need it, and only its buyer's; it is short-lived. `PRINTABLES_TOKEN` gives it too. |
+| `source` | `auto` | Which of a model's files: Printables has no preview meshes of its own - every file is the designer's, and every one takes a login - so `auto` and `original` are the same here and `preview` finds nothing. |
+| `token` | empty | The `auth.access_token` cookie of printables.com, signed in. Every file needs it, and a paid model's its buyer's; a model's details and a search do not. It is short-lived. `PRINTABLES_TOKEN` gives it too. |
 
 They are yours to set without touching this package - every one of them, the
 credentials included, and the OAuth or API-key settings beside them:
@@ -232,7 +256,7 @@ pc login --agent --set token=... //pub/collection/printables:printables_repo
 
 The first prints what a person would do in the browser instead of opening one -
 where to sign in, what to copy, and the command that hands it over - and exits
-with status 3. It says that a free model's files need no login at all, and where in a signed-in browser the token is. The second hands over what the person found; the
+with status 3. It says that every file takes a login, and where in a signed-in browser the token is. The second hands over what the person found; the
 plugin checks it with Printables before PartCAD keeps it. `pc mcp`'s `login`
 tool works the same way.
 
@@ -255,7 +279,8 @@ sign-in:
 - **Downloads** (`getDownloadLink`): for a free model's model file and other
   file, a link to `files.printables.com` good for a day, which hands the file
   to the plugin (a 130 KB STEP, byte for byte). For a paid model's file, as
-  nobody: refused, `cannot_download_premium_file_as_anonymous_user`.
+  nobody: refused, `cannot_download_premium_file_as_anonymous_user`. **No
+  longer so since 2026-12-08** (below).
 - **A token the API does not take**: HTTP 401, `Token is invalid`, in plain
   text, on any request at all, public ones included.
 - **Where the token is read from**: the API reads it from
@@ -271,6 +296,13 @@ sign-in:
   of it, and `pc search parts -k "cable clip"`. A paid model resolves, and
   building it says it needs its buyer's sign-in.
 
+Seen on 2026-12-08, between 09:00 and 16:15 UTC, in PartCAD's CI, which builds
+free model 556482 (a low-poly tree) with no sign-in: `getDownloadLink` asked
+as nobody stopped handing a free model's file over, and answers
+`turnstile_verification_failed` - the Cloudflare Turnstile check the website
+runs in the browser. A model's details went on being answered. Hence a login
+for every file.
+
 Not run, for want of a Printables account, and written to what is known:
 
 - **Logging in.** That the website keeps the token in the `auth.access_token`
@@ -283,8 +315,10 @@ Not run, for want of a Printables account, and written to what is known:
   the website's origin to send cookies, suggest. The "Log in" control of the
   website could not be seen, so where the guide points on printables.com is a
   guess; on the Prusa Account form it is not.
-- **A signed-in download** of a paid model, by its buyer, and what the API says
-  to a signed-in user who did not buy it (passed on as it is).
+- **A signed-in download**, of a free model or of a paid one by its buyer, and
+  what the API says to a signed-in user who did not buy it (passed on as it
+  is) - and so whether Printables asks a signed-in user for its human check
+  too. The canary (below) answers that the first night it has a token.
 - **How long a token lasts.** "Minutes" is the third party's word; `pc login`
   reports the expiry the token itself states.
 
@@ -295,13 +329,40 @@ extension's bar asks the person to confirm, and nothing else. Signing in
 through Prusa Account, and the `auth.access_token` cookie it is expected to
 leave, were not seen live, for want of an account.
 
+## Canary
+
+Printables changes what it answers without notice, and the tests here answer
+it from a table written to what it answered when they were written. So the
+`Canary` workflow (`.github/workflows/canary.yml`) asks the live API every
+night, and on every change to the plugin: `test_live.py`, which nothing runs
+unless `PRINTABLES_LIVE=1` is set.
+
+```shell
+PRINTABLES_LIVE=1 python -m pytest test_live.py -rs
+```
+
+It asks for a model, declares a part of it, searches, and asks for a file as
+nobody - expecting the human check, so that the night Printables stops asking
+for one the canary says the login could go again. With a token in
+`PRINTABLES_TOKEN` it also downloads a file as that user. A scheduled run that
+fails opens an issue here, or comments on the one already open.
+
+The download needs a repository secret, `PRINTABLES_TOKEN`: the
+`auth.access_token` cookie of a signed-in printables.com (or what
+`pc login //pub/collection/printables:printables_repo` printed). Its tokens are
+short-lived, so one Printables no longer takes is not a failure: the download
+is skipped, saying so, and the run carries a warning to set a fresh one.
+
 ## Layout
 
 | Path | Purpose |
 | --- | --- |
 | `partcad.yaml` | `//pub/collection/printables`; the `models` external dependency and the `printables_repo` repository that serves it. |
 | `printables_repo.py` | The repository plugin: how Printables is asked, and how it is logged in to. |
-| `test_*.py`, `conftest.py` | The tests. Nothing in them touches the network. They need PartCAD installed: the plugin imports its toolkit, `plugin_models`, from PartCAD's wrappers. |
+| `test_printables_repo.py`, `conftest.py` | The tests. Nothing in them touches the network. They need PartCAD installed: the plugin imports its toolkit, `plugin_models`, from PartCAD's wrappers. |
+| `test_live.py` | The canary: the same plugin against the live Printables. Skipped unless `PRINTABLES_LIVE=1`. |
+| `.github/workflows/test.yml` | The tests, on every push and pull request, on the oldest and the newest Python PartCAD supports. |
+| `.github/workflows/canary.yml` | The canary, nightly and on a change to the plugin; reads the `PRINTABLES_TOKEN` secret and opens an issue when a nightly run fails. |
 
 ```shell
 python -m pytest
