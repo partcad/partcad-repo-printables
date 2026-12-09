@@ -11,7 +11,8 @@ desc: |
   Models on Printables (https://www.printables.com) as PartCAD parts, a part per
   file of a model, by the model's number. Nothing is listed: a part is asked for
   by name, and found with 'pc search parts'. No geometry is vendored; every file
-  is fetched from Printables when it is first built.
+  is fetched from Printables when it is first built, which takes a Printables
+  login ('pc login //pub/collection/printables:printables_repo').
 url: https://www.printables.com/
 
 # The first PartCAD that has the toolkit this plugin is written with
@@ -100,9 +101,9 @@ repositories:
         enum: [auto, original, preview]
         desc: >-
           Which of a model's files. Printables has no preview meshes of its
-          own: every file is the designer's - and a free model's need no login
-          at all - so 'auto' and 'original' are the same here, and 'preview'
-          finds nothing.
+          own: every file is the designer's, and every one takes a login - so
+          'auto' and 'original' are the same here, and 'preview' finds
+          nothing.
       # Empty here, and meant to stay so: a credential is the user's own, and
       # is set where only they see it.
       token:
@@ -110,8 +111,10 @@ repositories:
         default: ""
         desc: >-
           The access token of a signed-in Printables (Prusa Account) user: the
-          'auth.access_token' cookie of printables.com. Only a paid model's
-          files need one, and only that model's buyer's; it is short-lived. 'pc
+          'auth.access_token' cookie of printables.com. Every file needs one -
+          a free model's too, since Printables asks anybody else for a human
+          check in the browser - and a paid model's its buyer's; a model's
+          details and a search need none. It is short-lived. 'pc
           login //pub/collection/printables:printables_repo' gets it in a browser
           and keeps it in your ~/.partcad/config.yaml, under 'parameters' as
           above; 'pc login --agent' says how to get it by hand, and takes it

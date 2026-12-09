@@ -8,8 +8,10 @@
 The models below have the shape api.printables.com answers 'print(id:)' with -
 the fields this asks for - with values made up; the API itself is a stand-in
 that answers the way the real one was seen to: GraphQL errors in a 200, a
-paid model's files refused to nobody, and a 401 in plain text for any request
-carrying a token it does not take. Nothing here touches the network.
+paid model's files refused to nobody, any other file refused to nobody with
+the website's human check (since 2026-12-08), and a 401 in plain text for any
+request carrying a token it does not take. Nothing here touches the network;
+test_live.py does, and runs only when asked to.
 """
 
 import base64
@@ -115,14 +117,17 @@ class Api:
 
     def PrintablesDownload(self, variables, auth):
         model = self.models[variables["printId"]]
-        if (model["price"] or model["premium"]) and not auth:
+        if not auth:
+            said = (
+                "cannot_download_premium_file_as_anonymous_user"
+                if model["price"] or model["premium"]
+                else "turnstile_verification_failed"
+            )
             return {
                 "data": {
                     "getDownloadLink": {
                         "ok": False,
-                        "errors": [
-                            {"field": "non_field_error", "messages": ["cannot_download_premium_file_as_anonymous_user"]}
-                        ],
+                        "errors": [{"field": "non_field_error", "messages": [said]}],
                         "output": None,
                     }
                 }
@@ -209,17 +214,62 @@ def test_graphql_errors_are_said_rather_than_taken_for_an_answer(site, capsys):
 # --- downloads -------------------------------------------------------------------
 
 
-def test_a_free_models_file_is_downloaded_as_nobody_even_with_a_token(site):
-    made = site(STALE)
+def test_a_free_models_file_takes_a_sign_in_and_nobody_is_not_asked_for_it(site, capsys):
+    made = site()
+    config = made.get("objects/part/271731")
+    assert config["type"] == "step"
+    assert rm.serve(made, "files/" + config["path"]) is None
+    err = capsys.readouterr().err
+    assert "clip.step of model 271731 takes a signed-in Printables user" in err
+    assert "human check" in err and "pc login //pub/collection/printables:printables_repo" in err
+    # Not asked at all: the answer is known, and asking counts a download.
+    assert _graphql_asked(made, "PrintablesDownload") == []
+
+
+def test_a_free_models_file_is_downloaded_with_the_token_and_the_token_goes_nowhere_else(site):
+    made = site(GOOD)
     made.http.request.files[FILES + "271731/stl/6"] = b"ISO-10303-21;"
     config = made.get("objects/part/271731")
     assert base64.b64decode(made.get("files/" + config["path"])) == b"ISO-10303-21;"
-    assert _graphql_asked(made, "PrintablesDownload") == [({"id": "6", "printId": "271731", "fileType": "stl"}, None)]
+    assert _graphql_asked(made, "PrintablesDownload") == [
+        ({"id": "6", "printId": "271731", "fileType": "stl"}, "Bearer " + GOOD)
+    ]
+    assert _graphql_asked(made, "PrintablesModel")[0][1] is None
     assert (FILES + "271731/stl/6", None, None) in made.http.request.asked
 
 
+def test_what_a_part_is_does_not_depend_on_a_sign_in(site):
+    # PartCAD keys what it built of a part on its declaration, and a user who
+    # logs in keeps what was built before they did.
+    assert site().get("objects/part/271731") == site(GOOD).get("objects/part/271731")
+
+
+def test_a_human_check_asked_of_a_signed_in_user_is_said_to_be_one(site, capsys):
+    made = site(GOOD)
+    made.http.request.PrintablesDownload = lambda variables, auth: {
+        "data": {"getDownloadLink": {"ok": False, "errors": [{"messages": ["turnstile_verification_failed"]}]}}
+    }
+    config = made.get("objects/part/271731")
+    with pytest.raises(rm.Refused, match="even signed in"):
+        made.get("files/" + config["path"])
+    assert rm.serve(made, "files/" + config["path"]) is None
+    err = capsys.readouterr().err
+    assert "turnstile_verification_failed" in err
+    assert "Download it from https://www.printables.com/model/271731-cable-clip yourself" in err
+
+
+def test_a_token_taken_for_nobodys_says_to_log_in_again(site, capsys):
+    made = site(GOOD)
+    made.http.request.PrintablesDownload = lambda variables, auth: {
+        "data": {"getDownloadLink": {"ok": False, "errors": [{"messages": ["anonymous_user"]}]}}
+    }
+    config = made.get("objects/part/271731")
+    with pytest.raises(rm.NeedsCredentials, match="took the token for nobody's: anonymous_user"):
+        made.get("files/" + config["path"])
+
+
 def test_a_file_of_another_list_is_asked_for_as_that_list(site):
-    made = site()
+    made = site(GOOD)
     made.http.request.files[FILES + "271731/other/5"] = b"cube();"
     config = made.get("objects/part/271731;file=other-5")
     assert base64.b64decode(made.get("files/" + config["path"])) == b"cube();"
@@ -246,33 +296,17 @@ def test_a_paid_models_file_is_downloaded_with_the_token_and_the_token_goes_nowh
     assert (FILES + "525789/stl/20", None, None) in made.http.request.asked
 
 
-def test_a_token_printables_no_longer_takes_is_said_to_be_one(site, capsys):
+@pytest.mark.parametrize("model", ["525789", "271731"])
+def test_a_token_printables_no_longer_takes_is_said_to_be_one(site, capsys, model):
     made = site(STALE)
-    config = made.get("objects/part/525789")
+    config = made.get("objects/part/" + model)
     assert rm.serve(made, "files/" + config["path"]) is None
     err = capsys.readouterr().err
     assert "Printables did not take the token" in err and "short-lived" in err and "pc login" in err
 
 
-def test_a_free_file_refused_to_nobody_is_asked_for_again_with_the_token(site):
-    made = site(GOOD)
-    api = made.http.request
-    api.files[FILES + "271731/stl/6"] = b"step"
-    refuse = api.PrintablesDownload
-
-    def download(variables, auth):
-        if not auth:
-            return {"data": {"getDownloadLink": {"ok": False, "errors": [{"messages": ["anonymous_user"]}]}}}
-        return refuse(variables, auth)
-
-    api.PrintablesDownload = download
-    config = made.get("objects/part/271731")
-    assert base64.b64decode(made.get("files/" + config["path"])) == b"step"
-    assert [auth for _, auth in _graphql_asked(made, "PrintablesDownload")] == [None, "Bearer " + GOOD]
-
-
 def test_what_printables_says_of_a_refused_download_is_passed_on(site, capsys):
-    made = site()
+    made = site(GOOD)
     made.http.request.PrintablesDownload = lambda variables, auth: {
         "data": {"getDownloadLink": {"ok": False, "errors": [{"messages": ["files_cannot_be_downloaded"]}]}}
     }

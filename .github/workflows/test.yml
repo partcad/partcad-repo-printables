@@ -1,0 +1,33 @@
+# The plugin's own tests, against Printables answered from a table: nothing in
+# them touches the network (test_live.py is skipped here; see canary.yml).
+name: Test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    name: pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest and the newest Python PartCAD supports.
+        python-version: ["3.10", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      # The plugin imports PartCAD's toolkit, plugin_models, from PartCAD's
+      # wrappers (see conftest.py): the release on PyPI, which is what users run.
+      - name: Install PartCAD
+        run: python -m pip install partcad pytest
+      - name: Run the tests
+        run: python -m pytest -rs
